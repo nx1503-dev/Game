@@ -179,6 +179,7 @@ export interface HudSnapshot {
   overdrive: number; // 0..100
   allyAlive: boolean;
   allyTactic: AllyTactic;
+  allyDefendingBase: boolean;
   isBossStage: boolean;
   bossHp: number;
   bossMaxHp: number;

@@ -1,28 +1,32 @@
 import React from 'react';
-import { Volume2, VolumeX, Play, RotateCcw, Swords, Shield, Skull } from 'lucide-react';
+import { Volume2, VolumeX, Play, RotateCcw, Swords, Shield, Skull, Move } from 'lucide-react';
 import { EnemyType, HudSnapshot } from '../game/types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface GameModalsProps {
   hud: HudSnapshot;
+  isCustomizing: boolean;
   onStartGame: (stage: number) => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnToTitle: () => void;
   onToggleMute: () => void;
   onToggleAllyTactic: () => void;
+  onCustomizeControls: () => void;
 }
 
 export const GameModals: React.FC<GameModalsProps> = ({
   hud,
+  isCustomizing,
   onStartGame,
   onResume,
   onRestart,
   onReturnToTitle,
   onToggleMute,
   onToggleAllyTactic,
+  onCustomizeControls,
 }) => {
-  if (hud.phase === 'PLAYING' || hud.phase === 'STAGE_INTRO') {
+  if (isCustomizing || hud.phase === 'PLAYING' || hud.phase === 'STAGE_INTRO') {
     return null;
   }
 
@@ -82,8 +86,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </button>
           </div>
 
-          <div className="mt-3 flex justify-center">
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
             <PWAInstallButton />
+            <button
+              type="button"
+              onClick={onCustomizeControls}
+              className="flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-lg border border-sky-600/60 bg-sky-950/60 hover:bg-sky-900/70 text-sky-200 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Move className="w-4 h-4 text-sky-400" />
+              <span>Đổi vị trí phím</span>
+            </button>
           </div>
 
           <div className="mt-4 pt-3 border-t border-emerald-900/50 text-[11px] text-slate-400 font-mono-hud">
@@ -146,6 +158,18 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     <span>Thủ căn cứ</span>
                   </>
                 )}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onCustomizeControls}
+              className="flex items-center justify-between min-h-[42px] w-full px-4 rounded-lg border border-sky-700/60 bg-sky-950/50 hover:bg-sky-900/60 text-sky-200 text-sm cursor-pointer"
+            >
+              <span>Vị trí phím (Tay thuận)</span>
+              <span className="flex items-center gap-1.5 font-semibold text-sky-300">
+                <Move className="w-4 h-4" />
+                <span>Kéo &amp; thả</span>
               </span>
             </button>
 

@@ -82,6 +82,7 @@ export class BattleCityEngine {
   private overdrive: number = 0;
   private playerWeaponLevel: number = 0;
   private allyTactic: AllyTactic = 'ATTACK';
+  private allyDefendingBase: boolean = false;
   private isBossStage: boolean = false;
 
   private tiles: TileType[][] = [];
@@ -773,6 +774,51 @@ export class BattleCityEngine {
     this.emitHud();
   }
 
+  private evaluateBaseThreat(
+    enemies: Tank[],
+    eagleX: number,
+    eagleY: number
+  ): { threat: Tank | null; score: number } {
+    const BASE_DEFENSE_RADIUS = 128; // 8 tiles around Eagle
+    const BASE_CRITICAL_RADIUS = 72; // 4.5 tiles critical zone
+
+    let bestThreat: Tank | null = null;
+    let bestScore = 0;
+
+    for (const e of enemies) {
+      const ex = e.x + e.width / 2;
+      const ey = e.y + e.height / 2;
+      const distToEagle = Math.hypot(ex - eagleX, ey - eagleY);
+      const inLowerZone = ey >= 7.5 * TILE_SIZE;
+      const alignedWithEagleCol = Math.abs(ex - eagleX) <= 18 && ey < eagleY;
+      const alignedWithEagleRow = Math.abs(ey - eagleY) <= 18;
+
+      // Only qualify as a base threat if within defense proximity, lower zone, or aligned with base
+      if (
+        distToEagle > BASE_DEFENSE_RADIUS &&
+        !inLowerZone &&
+        !alignedWithEagleCol &&
+        !alignedWithEagleRow
+      ) {
+        continue;
+      }
+
+      let score = Math.max(0, BASE_DEFENSE_RADIUS + 40 - distToEagle);
+      if (distToEagle <= BASE_CRITICAL_RADIUS) score += 90;
+      if (inLowerZone) score += 45;
+      if (alignedWithEagleCol || alignedWithEagleRow) score += 50;
+      if (e.enemyType === EnemyType.BOSS) score += 45;
+      if (e.enemyType === EnemyType.RAPID || e.enemyType === EnemyType.FAST) score += 20;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestThreat = e;
+      }
+    }
+
+    return { threat: bestThreat, score: bestScore };
+  }
+
   private updateAllyAI(ally: Tank, dt: number): void {
     const cx = ally.x + ally.width / 2;
     const cy = ally.y + ally.height / 2;
@@ -792,7 +838,7 @@ export class BattleCityEngine {
         (b.dir === Direction.DOWN && b.y < cy) || (b.dir === Direction.UP && b.y > cy);
 
       if (approachingHoriz && Math.abs(b.y - cy) < 11) {
-        dodgeDir = cy > eagleY - 32 ? Direction.UP : Math.random() < 0.5 ? Direction.UP : Direction.DOWN;
+        dodgeDir = cy > eagleY - 32 ? Direction.UP : cy < eagleY - 64 ? Direction.DOWN : Direction.UP;
         break;
       }
       if (approachingVert && Math.abs(b.x - cx) < 11) {
@@ -807,30 +853,34 @@ export class BattleCityEngine {
       return;
     }
 
-    // 2. Check urgent base threat
+    // 2. Evaluate base threat proximity & line-of-fire toward Eagle
     const enemies = this.tanks.filter((t) => t.faction === 'ENEMY' && t.spawnTimer <= 0);
-    let urgentThreat: Tank | null = null;
-    let bestThreatDist = Infinity;
+    const { threat: baseThreat } = this.evaluateBaseThreat(enemies, eagleX, eagleY);
+    this.allyDefendingBase = !!baseThreat;
 
-    for (const e of enemies) {
-      const ex = e.x + e.width / 2;
-      const ey = e.y + e.height / 2;
-      const distToEagle = Math.hypot(ex - eagleX, ey - eagleY);
-      if (distToEagle < 105 || ey > 8.5 * TILE_SIZE) {
-        if (distToEagle < bestThreatDist) {
-          bestThreatDist = distToEagle;
-          urgentThreat = e;
-        }
-      }
-    }
-
-    // 3. Pick target point (Urgent threat -> Powerup -> Mode target)
+    // 3. Determine target coordinates (Emergency Base Intercept > Powerup > Mode Target)
     let targetX = eagleX;
     let targetY = (EAGLE_ROW - 2) * TILE_SIZE + HALF_TILE;
-    let targetTank: Tank | null = urgentThreat;
+    let targetTank: Tank | null = baseThreat;
 
-    if (!targetTank && this.powerUps.length > 0 && this.allyTactic === 'ATTACK') {
-      // Go collect nearest powerup
+    if (baseThreat) {
+      // Position between the threatening enemy and the Eagle, or align on its axis to destroy it
+      const ex = baseThreat.x + baseThreat.width / 2;
+      const ey = baseThreat.y + baseThreat.height / 2;
+      const distAllyToEagle = Math.hypot(cx - eagleX, cy - eagleY);
+      const distEnemyToEagle = Math.hypot(ex - eagleX, ey - eagleY);
+
+      if (distAllyToEagle > distEnemyToEagle + 16) {
+        // Race back to intercept between enemy and Eagle
+        targetX = Math.round(ex * 0.35 + eagleX * 0.65);
+        targetY = Math.min(eagleY - 18, Math.round(ey * 0.35 + eagleY * 0.65));
+      } else {
+        // Already guarding inner perimeter: intercept directly on enemy axis
+        targetX = ex;
+        targetY = ey;
+      }
+    } else if (this.powerUps.length > 0 && this.allyTactic === 'ATTACK') {
+      // Safe to collect nearest powerup when Eagle is not threatened
       let bestP = this.powerUps[0];
       let bestPDist = Math.hypot(bestP.x + 8 - cx, bestP.y + 8 - cy);
       for (const p of this.powerUps) {
@@ -842,44 +892,49 @@ export class BattleCityEngine {
       }
       targetX = bestP.x + HALF_TILE;
       targetY = bestP.y + HALF_TILE;
-    } else {
-      if (!targetTank && enemies.length > 0) {
-        if (this.allyTactic === 'ATTACK') {
-          let bestDist = Infinity;
-          for (const e of enemies) {
-            const d = Math.hypot(e.x + e.width / 2 - cx, e.y + e.height / 2 - cy);
-            if (d < bestDist) {
-              bestDist = d;
-              targetTank = e;
-            }
-          }
-        } else {
-          // DEFEND mode: pick enemy closest to Eagle
-          let bestDist = Infinity;
-          for (const e of enemies) {
-            const d = Math.hypot(e.x + e.width / 2 - eagleX, e.y + e.height / 2 - eagleY);
-            if (d < bestDist) {
-              bestDist = d;
-              targetTank = e;
-            }
-          }
+    } else if (this.allyTactic === 'DEFEND') {
+      // Active perimeter guard around Eagle, targeting closest descending threat
+      let closestDescending: Tank | null = null;
+      let minDist = Infinity;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x + e.width / 2 - eagleX, e.y + e.height / 2 - eagleY);
+        if (d < minDist) {
+          minDist = d;
+          closestDescending = e;
         }
       }
-
-      if (this.allyTactic === 'DEFEND' && !urgentThreat) {
-        // Patrol near Eagle upper perimeter
-        const patrolOffset = Math.sin(this.animTime * 0.9) * 44;
+      if (closestDescending && closestDescending.y > 4 * TILE_SIZE) {
+        targetTank = closestDescending;
+        targetX = Math.round((closestDescending.x + closestDescending.width / 2) * 0.4 + eagleX * 0.6);
+        targetY = Math.min(eagleY - 22, (EAGLE_ROW - 2.2) * TILE_SIZE);
+      } else {
+        const patrolOffset = Math.sin(this.animTime * 0.85) * 40;
         targetX = eagleX + patrolOffset;
         targetY = (EAGLE_ROW - 2.2) * TILE_SIZE;
-      } else if (targetTank) {
+      }
+    } else if (enemies.length > 0) {
+      // ATTACK mode: systematically pursue closest enemy
+      let bestDist = Infinity;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x + e.width / 2 - cx, e.y + e.height / 2 - cy);
+        if (d < bestDist) {
+          bestDist = d;
+          targetTank = e;
+        }
+      }
+      if (targetTank) {
         targetX = targetTank.x + targetTank.width / 2;
         targetY = targetTank.y + targetTank.height / 2;
       }
     }
 
-    // 4. Fire check: if aligned with ANY enemy (or barrel near enemy) and NOT aiming at Eagle!
+    // 4. Fire check: prioritize firing at baseThreat if aligned, else any aligned enemy (never shoot Eagle)
     let shouldFire = false;
-    for (const e of enemies) {
+    const fireOrder = baseThreat
+      ? [baseThreat, ...enemies.filter((e) => e.id !== baseThreat.id)]
+      : enemies;
+
+    for (const e of fireOrder) {
       const ex = e.x + e.width / 2;
       const ey = e.y + e.height / 2;
       const tol = e.width * 0.55;
@@ -904,7 +959,7 @@ export class BattleCityEngine {
       this.tryFire(ally);
     }
 
-    // 5. Movement steering
+    // 5. Movement steering (faster reaction cadence when defending Eagle)
     ally.aiTurnTimer -= dt;
     const movedDist = Math.hypot(ally.x - ally.lastX, ally.y - ally.lastY);
     if (movedDist < 0.15) {
@@ -915,18 +970,19 @@ export class BattleCityEngine {
     ally.lastX = ally.x;
     ally.lastY = ally.y;
 
-    if (ally.stuckCounter > 0.35) {
-      // Blocked: shoot brick ahead if safe, else pick random open direction
+    const reactionDelay = baseThreat ? 0.18 : 0.35;
+
+    if (ally.stuckCounter > 0.32) {
       if (!this.wouldHitEagle(cx, cy, ally.dir) && this.isFacingBrick(ally)) {
         this.tryFire(ally);
       } else {
         ally.dir = this.pickBestOpenDirection(ally, targetX, targetY);
       }
       ally.stuckCounter = 0;
-      ally.aiTurnTimer = 0.45;
+      ally.aiTurnTimer = reactionDelay;
     } else if (ally.aiTurnTimer <= 0 && !shouldFire) {
       ally.dir = this.pickBestOpenDirection(ally, targetX, targetY);
-      ally.aiTurnTimer = 0.35 + Math.random() * 0.35;
+      ally.aiTurnTimer = reactionDelay + (baseThreat ? 0.05 : Math.random() * 0.25);
     }
 
     this.moveTank(ally, ally.dir, ally.speed * dt);
@@ -1840,6 +1896,7 @@ export class BattleCityEngine {
       overdrive: Math.round(this.overdrive),
       allyAlive: !!ally,
       allyTactic: this.allyTactic,
+      allyDefendingBase: this.allyDefendingBase && !!ally,
       isBossStage: this.isBossStage,
       bossHp: boss ? Math.max(0, boss.hp) : 0,
       bossMaxHp: boss ? boss.maxHp : 0,

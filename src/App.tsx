@@ -1,7 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import { GameModals } from './components/GameModals';
-import { LeftBezelControls, RightBezelControls } from './components/TouchControls';
+import {
+  ControlsCustomOverlay,
+  ControlsLayout,
+  DEFAULT_CONTROLS_LAYOUT,
+  DPadCluster,
+  FireCluster,
+  LeftBezelControls,
+  RightBezelControls,
+} from './components/TouchControls';
 import { BattleCityEngine } from './game/engine';
 import { sound } from './game/sound';
 import {
@@ -11,6 +19,8 @@ import {
   EnemyType,
   HudSnapshot,
 } from './game/types';
+
+const CONTROLS_LAYOUT_KEY = 'battle_city_controls_layout_v1';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'TITLE',
@@ -25,6 +35,7 @@ const INITIAL_HUD: HudSnapshot = {
   overdrive: 0,
   allyAlive: true,
   allyTactic: 'ATTACK',
+  allyDefendingBase: false,
   isBossStage: false,
   bossHp: 0,
   bossMaxHp: 0,
@@ -42,11 +53,36 @@ const INITIAL_HUD: HudSnapshot = {
   shovelTimer: 0,
 };
 
+function loadSavedLayout(): ControlsLayout {
+  try {
+    const raw = localStorage.getItem(CONTROLS_LAYOUT_KEY);
+    if (!raw) return DEFAULT_CONTROLS_LAYOUT;
+    const parsed = JSON.parse(raw) as ControlsLayout;
+    return {
+      fire: parsed.fire ?? null,
+      dpad: parsed.dpad ?? null,
+    };
+  } catch {
+    return DEFAULT_CONTROLS_LAYOUT;
+  }
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<BattleCityEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [dismissPortraitHint, setDismissPortraitHint] = useState(false);
+  const [controlsLayout, setControlsLayout] = useState<ControlsLayout>(() => loadSavedLayout());
+  const [isCustomizingControls, setIsCustomizingControls] = useState(false);
+
+  const updateControlsLayout = useCallback((next: ControlsLayout) => {
+    setControlsLayout(next);
+    try {
+      localStorage.setItem(CONTROLS_LAYOUT_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   // Initialize isolated 60fps Canvas Game Engine once
   useEffect(() => {
@@ -72,13 +108,15 @@ export default function App() {
       if (!eng) return;
 
       const code = e.code;
-      if (
-        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)
-      ) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
         e.preventDefault();
       }
 
       if (code === 'Escape' || code === 'KeyP') {
+        if (isCustomizingControls) {
+          setIsCustomizingControls(false);
+          return;
+        }
         setHud((curr) => {
           if (curr.phase === 'PLAYING') eng.pauseGame();
           else if (curr.phase === 'PAUSED') eng.resumeGame();
@@ -127,7 +165,7 @@ export default function App() {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, []);
+  }, [isCustomizingControls]);
 
   const requestLandscapeFullscreen = useCallback(() => {
     try {
@@ -213,6 +251,24 @@ export default function App() {
     engineRef.current?.toggleAllyTactic();
   }, []);
 
+  const handleOpenCustomize = useCallback(() => {
+    engineRef.current?.clearInputs();
+    setIsCustomizingControls(true);
+  }, []);
+
+  const handleSwapHands = useCallback(() => {
+    const curFire = controlsLayout.fire ?? { xPct: 0.09, yPct: 0.74 };
+    const curDpad = controlsLayout.dpad ?? { xPct: 0.90, yPct: 0.76 };
+    updateControlsLayout({
+      fire: { xPct: Number((1 - curFire.xPct).toFixed(4)), yPct: curFire.yPct },
+      dpad: { xPct: Number((1 - curDpad.xPct).toFixed(4)), yPct: curDpad.yPct },
+    });
+  }, [controlsLayout, updateControlsLayout]);
+
+  const handleResetLayout = useCallback(() => {
+    updateControlsLayout(DEFAULT_CONTROLS_LAYOUT);
+  }, [updateControlsLayout]);
+
   return (
     <main
       onContextMenu={(e) => e.preventDefault()}
@@ -222,6 +278,8 @@ export default function App() {
       <aside className="flex-1 min-w-[104px] h-full z-10">
         <LeftBezelControls
           hud={hud}
+          hasCustomFire={controlsLayout.fire !== null}
+          isCustomizing={isCustomizingControls}
           onOpenMenu={handleOpenMenu}
           onFireChange={handleFireChange}
           onOverdrive={handleOverdrive}
@@ -249,26 +307,77 @@ export default function App() {
       <aside className="flex-1 min-w-[122px] h-full z-10">
         <RightBezelControls
           hud={hud}
+          hasCustomDpad={controlsLayout.dpad !== null}
+          isCustomizing={isCustomizingControls}
           onDirectionChange={handleDirectionChange}
           onToggleAllyTactic={handleToggleAllyTactic}
         />
       </aside>
 
+      {/* Custom Positioned Fire Cluster (when dragged or swapped) */}
+      {!isCustomizingControls && controlsLayout.fire && (
+        <div
+          style={{
+            left: `${controlsLayout.fire.xPct * 100}%`,
+            top: `${controlsLayout.fire.yPct * 100}%`,
+            transform: 'translate(-50%, -50%)',
+          }}
+          className="fixed z-20"
+        >
+          <FireCluster
+            hud={hud}
+            onFireChange={handleFireChange}
+            onOverdrive={handleOverdrive}
+          />
+        </div>
+      )}
+
+      {/* Custom Positioned D-Pad Cluster (when dragged or swapped) */}
+      {!isCustomizingControls && controlsLayout.dpad && (
+        <div
+          style={{
+            left: `${controlsLayout.dpad.xPct * 100}%`,
+            top: `${controlsLayout.dpad.yPct * 100}%`,
+            transform: 'translate(-50%, -50%)',
+          }}
+          className="fixed z-20"
+        >
+          <DPadCluster onDirectionChange={handleDirectionChange} />
+        </div>
+      )}
+
+      {/* Drag & Drop Control Customization Overlay */}
+      {isCustomizingControls && (
+        <ControlsCustomOverlay
+          hud={hud}
+          layout={controlsLayout}
+          onChangeLayout={updateControlsLayout}
+          onSwapHands={handleSwapHands}
+          onResetLayout={handleResetLayout}
+          onDone={() => setIsCustomizingControls(false)}
+        />
+      )}
+
       {/* Title / Pause / Stage Clear / Game Over Modals */}
       <GameModals
         hud={hud}
+        isCustomizing={isCustomizingControls}
         onStartGame={handleStartGame}
         onResume={handleResume}
         onRestart={handleRestart}
         onReturnToTitle={handleReturnToTitle}
         onToggleMute={handleToggleMute}
         onToggleAllyTactic={handleToggleAllyTactic}
+        onCustomizeControls={handleOpenCustomize}
       />
 
       {/* Mobile Portrait Orientation Prompt */}
       {!dismissPortraitHint && (
         <div className="portrait-warning fixed inset-0 z-50 flex-col items-center justify-center bg-[#08110d]/95 p-6 text-center">
-          <RotateCw className="w-12 h-12 text-amber-400 mb-3 animate-spin" style={{ animationDuration: '3s' }} />
+          <RotateCw
+            className="w-12 h-12 text-amber-400 mb-3 animate-spin"
+            style={{ animationDuration: '3s' }}
+          />
           <h2 className="text-lg font-bold text-white">Xoay ngang điện thoại để chơi</h2>
           <p className="mt-1.5 text-sm text-emerald-200/80 max-w-xs">
             Tựa game được thiết kế tối ưu cho màn hình ngang (Landscape) với cụm điều khiển 2 bên.

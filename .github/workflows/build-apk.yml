@@ -55,6 +55,9 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Generate Custom Tank Icon for Android APK
+        run: node scripts/generate-apk-icons.cjs
+
       - name: Configure Landscape & Fullscreen in AndroidManifest & styles
         run: |
           python3 - <<'PY'
